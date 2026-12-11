@@ -103,33 +103,81 @@ extern uint64 sys_link(void);
 extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_sync(void);
+extern uint64 sys_getprocs(void);
+extern uint64 sys_getprocinfo(void);
+extern uint64 sys_trace(void);
+extern uint64 sys_getevents(void);
+extern uint64 sys_setpriority(void);
+extern uint64 sys_setsched(void);
+extern uint64 sys_getschedstats(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
 static uint64 (*syscalls[])(void) = {
   // clang-format off
-  [SYS_fork]    = sys_fork,
-  [SYS_exit]    = sys_exit,
-  [SYS_wait]    = sys_wait,
-  [SYS_pipe]    = sys_pipe,
-  [SYS_read]    = sys_read,
-  [SYS_kill]    = sys_kill,
-  [SYS_exec]    = sys_exec,
-  [SYS_fstat]   = sys_fstat,
-  [SYS_chdir]   = sys_chdir,
-  [SYS_dup]     = sys_dup,
-  [SYS_getpid]  = sys_getpid,
-  [SYS_sbrk]    = sys_sbrk,
-  [SYS_pause]   = sys_pause,
-  [SYS_uptime]  = sys_uptime,
-  [SYS_open]    = sys_open,
-  [SYS_write]   = sys_write,
-  [SYS_mknod]   = sys_mknod,
-  [SYS_unlink]  = sys_unlink,
-  [SYS_link]    = sys_link,
-  [SYS_mkdir]   = sys_mkdir,
-  [SYS_close]   = sys_close,
-  [SYS_sync]    = sys_sync,
+  [SYS_fork]          = sys_fork,
+  [SYS_exit]          = sys_exit,
+  [SYS_wait]          = sys_wait,
+  [SYS_pipe]          = sys_pipe,
+  [SYS_read]          = sys_read,
+  [SYS_kill]          = sys_kill,
+  [SYS_exec]          = sys_exec,
+  [SYS_fstat]         = sys_fstat,
+  [SYS_chdir]         = sys_chdir,
+  [SYS_dup]           = sys_dup,
+  [SYS_getpid]        = sys_getpid,
+  [SYS_sbrk]          = sys_sbrk,
+  [SYS_pause]         = sys_pause,
+  [SYS_uptime]        = sys_uptime,
+  [SYS_open]          = sys_open,
+  [SYS_write]         = sys_write,
+  [SYS_mknod]         = sys_mknod,
+  [SYS_unlink]        = sys_unlink,
+  [SYS_link]          = sys_link,
+  [SYS_mkdir]         = sys_mkdir,
+  [SYS_close]         = sys_close,
+  [SYS_sync]          = sys_sync,
+  [SYS_getprocs]      = sys_getprocs,
+  [SYS_getprocinfo]   = sys_getprocinfo,
+  [SYS_trace]         = sys_trace,
+  [SYS_getevents]     = sys_getevents,
+  [SYS_setpriority]   = sys_setpriority,
+  [SYS_setsched]      = sys_setsched,
+  [SYS_getschedstats] = sys_getschedstats,
+  // clang-format on
+};
+
+static char *syscall_names[] = {
+  // clang-format off
+  [SYS_fork]          = "fork",
+  [SYS_exit]          = "exit",
+  [SYS_wait]          = "wait",
+  [SYS_pipe]          = "pipe",
+  [SYS_read]          = "read",
+  [SYS_kill]          = "kill",
+  [SYS_exec]          = "exec",
+  [SYS_fstat]         = "fstat",
+  [SYS_chdir]         = "chdir",
+  [SYS_dup]           = "dup",
+  [SYS_getpid]        = "getpid",
+  [SYS_sbrk]          = "sbrk",
+  [SYS_pause]         = "pause",
+  [SYS_uptime]        = "uptime",
+  [SYS_open]          = "open",
+  [SYS_write]         = "write",
+  [SYS_mknod]         = "mknod",
+  [SYS_unlink]        = "unlink",
+  [SYS_link]          = "link",
+  [SYS_mkdir]         = "mkdir",
+  [SYS_close]         = "close",
+  [SYS_sync]          = "sync",
+  [SYS_getprocs]      = "getprocs",
+  [SYS_getprocinfo]   = "getprocinfo",
+  [SYS_trace]         = "trace",
+  [SYS_getevents]     = "getevents",
+  [SYS_setpriority]   = "setpriority",
+  [SYS_setsched]      = "setsched",
+  [SYS_getschedstats] = "getschedstats",
   // clang-format on
 };
 
@@ -141,9 +189,18 @@ syscall(void)
 
   num = p->trapframe->a7;
   if (num > 0 && num < NELEM(syscalls) && syscalls[num]) {
+    p->syscalls++;
     // Use num to lookup the system call function for num, call it,
     // and store its return value in p->trapframe->a0
     p->trapframe->a0 = syscalls[num]();
+    if (num < 31 && (p->trace_mask & (1 << num))) {
+      char *sname = (num < NELEM(syscall_names) && syscall_names[num])
+                        ? syscall_names[num]
+                        : "unknown";
+      printk("\033[36m[tick %u]\033[0m \033[33mpid %d (%s)\033[0m: "
+             "\033[32m%s()\033[0m -> \033[1m%ld\033[0m\n",
+             ticks, p->pid, p->name, sname, p->trapframe->a0);
+    }
   } else {
     printk("%d %s: unknown sys call %d\n", p->pid, p->name, num);
     p->trapframe->a0 = -1;

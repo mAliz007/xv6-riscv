@@ -101,4 +101,18 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  // xv6-Pro telemetry, tracing, and scheduler fields
+  int trace_mask;              // Bitmask of syscalls to trace
+  int priority;                // Scheduling priority (0=highest..20=lowest)
+  int queue;                   // MLFQ queue level (0..2)
+  int qticks;                  // Ticks used in current MLFQ quantum
+  int age;                     // Waiting ticks for priority aging
+  uint ctime;                  // Creation tick
+  uint first_run;              // First tick scheduled (0 if not yet run)
+  uint rtime;                  // Total ticks spent RUNNING
+  uint wtime;                  // Total ticks spent RUNNABLE
+  uint stime;                  // Total ticks spent SLEEPING
+  uint csw;                    // Context switch count
+  uint syscalls;               // Total syscalls invoked
 };

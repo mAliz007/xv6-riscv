@@ -110,3 +110,72 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+// Activity 7: Return number of active (non-UNUSED) processes.
+uint64
+sys_getprocs(void)
+{
+  return getprocs();
+}
+
+// Activity 8: Copy per-process telemetry array to user space.
+uint64
+sys_getprocinfo(void)
+{
+  uint64 addr;
+  int max;
+
+  argaddr(0, &addr);
+  argint(1, &max);
+  return getprocinfo(addr, max);
+}
+
+// Activity 9: Enable per-process syscall tracing with bitmask.
+uint64
+sys_trace(void)
+{
+  int mask;
+  argint(0, &mask);
+  myproc()->trace_mask = mask;
+  return 0;
+}
+
+// Activity 10: Copy recent process lifecycle events to user space.
+uint64
+sys_getevents(void)
+{
+  uint64 addr;
+  int max;
+
+  argaddr(0, &addr);
+  argint(1, &max);
+  return getevents(addr, max);
+}
+
+// Activity 11: Set scheduling priority (0=highest..20=lowest) for a PID.
+uint64
+sys_setpriority(void)
+{
+  int pid, prio;
+  argint(0, &pid);
+  argint(1, &prio);
+  return setpriority(pid, prio);
+}
+
+// Activity 11: Live-switch active CPU scheduler policy (RR/PRIO/MLFQ).
+uint64
+sys_setsched(void)
+{
+  int policy;
+  argint(0, &policy);
+  return setsched(policy);
+}
+
+// Activity 11/12: Copy global scheduler statistics to user space.
+uint64
+sys_getschedstats(void)
+{
+  uint64 addr;
+  argaddr(0, &addr);
+  return getschedstats(addr);
+}

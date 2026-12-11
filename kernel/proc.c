@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "pinfo.h"
 
 struct cpu cpus[NCPU];
 
@@ -14,6 +15,23 @@ struct proc *initproc;
 
 int nextpid = 1;
 struct spinlock pid_lock;
+
+// xv6-Pro switchable scheduler state
+int sched_policy = SCHED_RR;
+struct spinlock sched_lock;
+uint total_csw = 0;
+uint rr_switches = 0;
+uint prio_switches = 0;
+uint mlfq_switches = 0;
+uint mlfq_boosts = 0;
+static const int mlfq_quantum[MLFQ_LEVELS] = {1, 2, 4};
+#define MLFQ_BOOST_INTERVAL 50
+
+// xv6-Pro lifecycle event flight recorder (circular buffer)
+struct spinlock evlock;
+struct pevent event_buf[MAX_EVENTS];
+int event_head = 0;
+int event_count = 0;
 
 extern void forkret(void);
 static void freeproc(struct proc *p);
@@ -51,6 +69,8 @@ procinit(void)
 
   initlock(&pid_lock, "nextpid");
   initlock(&wait_lock, "wait_lock");
+  initlock(&sched_lock, "sched_lock");
+  initlock(&evlock, "evlock");
   for (p = proc; p < &proc[NPROC]; p++) {
     initlock(&p->lock, "proc");
     p->state = UNUSED;
@@ -146,6 +166,22 @@ found:
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
 
+  // Initialize xv6-Pro telemetry and scheduler fields
+  p->trace_mask = 0;
+  p->priority = PRIO_DEF;
+  p->queue = 0;
+  p->qticks = 0;
+  p->age = 0;
+  p->ctime = ticks;
+  p->first_run = 0;
+  p->rtime = 0;
+  p->wtime = 0;
+  p->stime = 0;
+  p->csw = 0;
+  p->syscalls = 0;
+
+  record_event(p->pid, EV_ALLOC, 0, "alloc");
+
   return p;
 }
 
@@ -167,6 +203,18 @@ freeproc(struct proc *p)
   p->chan = 0;
   p->killed = 0;
   p->xstate = 0;
+  p->trace_mask = 0;
+  p->priority = PRIO_DEF;
+  p->queue = 0;
+  p->qticks = 0;
+  p->age = 0;
+  p->ctime = 0;
+  p->first_run = 0;
+  p->rtime = 0;
+  p->wtime = 0;
+  p->stime = 0;
+  p->csw = 0;
+  p->syscalls = 0;
   p->state = UNUSED;
 }
 
@@ -289,7 +337,15 @@ kfork(void)
 
   safestrcpy(np->name, p->name, sizeof(p->name));
 
+  // Inherit syscall trace mask and priority from parent
+  np->trace_mask = p->trace_mask;
+  np->priority = p->priority;
+  np->queue = 0;
+  np->qticks = 0;
+
   pid = np->pid;
+
+  record_event(np->pid, EV_FORK, p->pid, np->name);
 
   release(&np->lock);
 
@@ -356,6 +412,7 @@ kexit(int status)
 
   p->xstate = status;
   p->state = ZOMBIE;
+  record_event(p->pid, EV_EXIT, status, p->name);
 
   release(&wait_lock);
 
@@ -442,26 +499,128 @@ scheduler(void)
     intr_off();
 
     int found = 0;
-    for (p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if (p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
+    int policy = sched_policy;
 
-        // Don't re-enable interrupts on release.
-        mycpu()->intena = 0;
+    if (policy == SCHED_RR) {
+      for (p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if (p->state == RUNNABLE) {
+          p->state = RUNNING;
+          if (p->first_run == 0) {
+            p->first_run = ticks;
+            record_event(p->pid, EV_RUN, cpuid(), p->name);
+          }
+          p->csw++;
+          p->age = 0;
+          acquire(&sched_lock);
+          total_csw++;
+          rr_switches++;
+          release(&sched_lock);
 
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+
+          // Don't re-enable interrupts on release.
+          mycpu()->intena = 0;
+
+          // Process is done running for now.
+          c->proc = 0;
+          found = 1;
+        }
+        release(&p->lock);
+        if (sched_policy != SCHED_RR)
+          break;
       }
-      release(&p->lock);
+    } else if (policy == SCHED_PRIO) {
+      struct proc *best = 0;
+      int best_eff = PRIO_MAX + 100;
+      int best_age = -1;
+
+      for (p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if (p->state == RUNNABLE) {
+          int eff = p->priority - (p->age / 10);
+          if (eff < PRIO_MIN)
+            eff = PRIO_MIN;
+          if (best == 0 || eff < best_eff ||
+              (eff == best_eff && p->age > best_age)) {
+            best = p;
+            best_eff = eff;
+            best_age = p->age;
+          }
+        }
+        release(&p->lock);
+      }
+
+      if (best != 0) {
+        acquire(&best->lock);
+        if (best->state == RUNNABLE) {
+          best->state = RUNNING;
+          if (best->first_run == 0) {
+            best->first_run = ticks;
+            record_event(best->pid, EV_RUN, cpuid(), best->name);
+          }
+          best->csw++;
+          best->age = 0;
+          acquire(&sched_lock);
+          total_csw++;
+          prio_switches++;
+          release(&sched_lock);
+
+          c->proc = best;
+          swtch(&c->context, &best->context);
+
+          mycpu()->intena = 0;
+          c->proc = 0;
+          found = 1;
+        }
+        release(&best->lock);
+      }
+    } else {
+      // SCHED_MLFQ: pick highest-priority queue (0 < 1 < 2), tie-break by age
+      struct proc *best = 0;
+      int best_q = MLFQ_LEVELS + 1;
+      int best_age = -1;
+
+      for (p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if (p->state == RUNNABLE) {
+          if (best == 0 || p->queue < best_q ||
+              (p->queue == best_q && p->age > best_age)) {
+            best = p;
+            best_q = p->queue;
+            best_age = p->age;
+          }
+        }
+        release(&p->lock);
+      }
+
+      if (best != 0) {
+        acquire(&best->lock);
+        if (best->state == RUNNABLE) {
+          best->state = RUNNING;
+          if (best->first_run == 0) {
+            best->first_run = ticks;
+            record_event(best->pid, EV_RUN, cpuid(), best->name);
+          }
+          best->csw++;
+          best->age = 0;
+          acquire(&sched_lock);
+          total_csw++;
+          mlfq_switches++;
+          release(&sched_lock);
+
+          c->proc = best;
+          swtch(&c->context, &best->context);
+
+          mycpu()->intena = 0;
+          c->proc = 0;
+          found = 1;
+        }
+        release(&best->lock);
+      }
     }
+
     if (found == 0) {
       // nothing to run; stop running on this core until an interrupt.
       asm volatile("wfi");
@@ -566,6 +725,8 @@ sleep(void)
   acquire(&p->lock);
   if (p->chan != 0) {
     p->state = SLEEPING;
+    p->qticks = 0; // Voluntary sleep resets MLFQ quantum (rewards I/O-bound)
+    record_event(p->pid, EV_SLEEP, 0, p->name);
     sched();
   }
   release(&p->lock);
@@ -588,6 +749,7 @@ wakeup(void *chan)
       // go to sleep, also set it back to RUNNING.
       if (p->state == SLEEPING) {
         p->state = RUNNABLE;
+        record_event(p->pid, EV_WAKE, 0, p->name);
       }
     }
     release(&p->lock);
@@ -700,4 +862,277 @@ procdump(void)
     printk("%d %s %s", p->pid, state, p->name);
     printk("\n");
   }
+}
+
+// =========================================================================
+// xv6-Pro: Lifecycle Flight Recorder, Telemetry & Switchable Scheduler APIs
+// =========================================================================
+
+// Record a process lifecycle event in the circular buffer.
+// Safe to call while holding p->lock (evlock is strictly a leaf lock).
+void
+record_event(int pid, int type, int detail, const char *name)
+{
+  acquire(&evlock);
+  struct pevent *ev = &event_buf[event_head];
+  ev->tick = ticks;
+  ev->pid = pid;
+  ev->type = type;
+  ev->detail = detail;
+  if (name) {
+    safestrcpy(ev->name, (char *)name, sizeof(ev->name));
+  } else {
+    ev->name[0] = 0;
+  }
+  event_head = (event_head + 1) % MAX_EVENTS;
+  if (event_count < MAX_EVENTS)
+    event_count++;
+  release(&evlock);
+}
+
+// Activity 7: Count all non-UNUSED processes in the process table.
+int
+getprocs(void)
+{
+  struct proc *p;
+  int count = 0;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED)
+      count++;
+    release(&p->lock);
+  }
+  return count;
+}
+
+// Activity 8: Copy process telemetry snapshots to user-space buffer.
+int
+getprocinfo(uint64 uaddr, int max)
+{
+  struct proc *cur = myproc();
+  struct proc *p;
+  struct pinfo info;
+  int count = 0;
+
+  if (max <= 0)
+    return 0;
+
+  for (p = proc; p < &proc[NPROC] && count < max; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      info.pid = p->pid;
+      info.ppid = p->parent ? p->parent->pid : 0;
+      info.state = p->state;
+      safestrcpy(info.name, p->name, sizeof(info.name));
+      info.sz = p->sz;
+      info.priority = p->priority;
+      info.queue = p->queue;
+      info.ctime = p->ctime;
+      info.first_run = p->first_run;
+      info.rtime = p->rtime;
+      info.wtime = p->wtime;
+      info.stime = p->stime;
+      info.csw = p->csw;
+      info.syscalls = p->syscalls;
+      release(&p->lock);
+
+      if (copyout(cur->pagetable, cur->sz, uaddr + count * sizeof(struct pinfo),
+                  (char *)&info, sizeof(struct pinfo)) < 0)
+        return -1;
+      count++;
+    } else {
+      release(&p->lock);
+    }
+  }
+  return count;
+}
+
+// Activity 10: Copy recent lifecycle events (oldest-to-newest) to user space.
+int
+getevents(uint64 uaddr, int max)
+{
+  struct proc *cur = myproc();
+  struct pevent *tmp;
+  int n, start, i;
+
+  if (max <= 0)
+    return 0;
+
+  tmp = (struct pevent *)kalloc();
+  if (tmp == 0)
+    return -1;
+
+  acquire(&evlock);
+  n = event_count;
+  if (n > max)
+    n = max;
+  if (n > MAX_EVENTS)
+    n = MAX_EVENTS;
+  // Copy the most recent n events in chronological order
+  start = (event_head - n + MAX_EVENTS) % MAX_EVENTS;
+  for (i = 0; i < n; i++) {
+    tmp[i] = event_buf[(start + i) % MAX_EVENTS];
+  }
+  release(&evlock);
+
+  for (i = 0; i < n; i++) {
+    if (copyout(cur->pagetable, cur->sz, uaddr + i * sizeof(struct pevent),
+                (char *)&tmp[i], sizeof(struct pevent)) < 0) {
+      kfree(tmp);
+      return -1;
+    }
+  }
+  kfree(tmp);
+  return n;
+}
+
+// Activity 11: Set priority (0=highest..20=lowest) for target PID (0 = self).
+int
+setpriority(int pid, int prio)
+{
+  struct proc *p;
+
+  if (prio < PRIO_MIN || prio > PRIO_MAX)
+    return -1;
+
+  if (pid == 0)
+    pid = myproc()->pid;
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pid == pid) {
+      p->priority = prio;
+      p->age = 0;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
+
+// Activity 11: Switch active scheduler policy live (RR=0, PRIO=1, MLFQ=2).
+int
+setsched(int policy)
+{
+  struct proc *p;
+
+  if (policy < SCHED_RR || policy > SCHED_MLFQ)
+    return -1;
+
+  acquire(&sched_lock);
+  sched_policy = policy;
+  release(&sched_lock);
+
+  // Reset MLFQ queues & aging cleanly on switch
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state != UNUSED) {
+      p->queue = 0;
+      p->qticks = 0;
+      p->age = 0;
+    }
+    release(&p->lock);
+  }
+
+  record_event(myproc()->pid, EV_SCHED, policy, "setsched");
+  return 0;
+}
+
+// Activity 11/12: Return global scheduler policy & switch counters.
+int
+getschedstats(uint64 uaddr)
+{
+  struct proc *cur = myproc();
+  struct schedstats st;
+
+  acquire(&sched_lock);
+  st.policy = sched_policy;
+  st.ticks = ticks;
+  st.total_csw = total_csw;
+  st.rr_switches = rr_switches;
+  st.prio_switches = prio_switches;
+  st.mlfq_switches = mlfq_switches;
+  st.mlfq_boosts = mlfq_boosts;
+  release(&sched_lock);
+
+  if (copyout(cur->pagetable, cur->sz, uaddr, (char *)&st, sizeof(st)) < 0)
+    return -1;
+  return 0;
+}
+
+// Called on every clock tick on CPU 0 (after tickslock is released).
+void
+update_proc_ticks(void)
+{
+  struct proc *p;
+  int do_boost = 0;
+
+  if (sched_policy == SCHED_MLFQ && ticks > 0 &&
+      (ticks % MLFQ_BOOST_INTERVAL) == 0) {
+    do_boost = 1;
+    acquire(&sched_lock);
+    mlfq_boosts++;
+    release(&sched_lock);
+  }
+
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock);
+    if (p->state == RUNNING) {
+      p->rtime++;
+      p->qticks++;
+    } else if (p->state == RUNNABLE) {
+      p->wtime++;
+      p->age++;
+    } else if (p->state == SLEEPING) {
+      p->stime++;
+    }
+    if (do_boost && p->state != UNUSED) {
+      p->queue = 0;
+      p->qticks = 0;
+    }
+    release(&p->lock);
+  }
+}
+
+// Decide whether the currently running process should yield on a timer tick.
+int
+sched_should_yield(void)
+{
+  struct proc *p = myproc();
+  if (p == 0)
+    return 0;
+
+  if (sched_policy != SCHED_MLFQ)
+    return 1;
+
+  acquire(&p->lock);
+  int myq = p->queue;
+  if (myq < 0)
+    myq = 0;
+  if (myq >= MLFQ_LEVELS)
+    myq = MLFQ_LEVELS - 1;
+
+  if (p->qticks >= mlfq_quantum[myq]) {
+    if (p->queue < MLFQ_LEVELS - 1) {
+      p->queue++;
+      record_event(p->pid, EV_SCHED, p->queue, p->name);
+    }
+    p->qticks = 0;
+    release(&p->lock);
+    return 1;
+  }
+  release(&p->lock);
+
+  // Preempt if any higher-priority queue has a RUNNABLE process
+  struct proc *other;
+  for (other = proc; other < &proc[NPROC]; other++) {
+    acquire(&other->lock);
+    int higher = (other->state == RUNNABLE && other->queue < myq);
+    release(&other->lock);
+    if (higher)
+      return 1;
+  }
+  return 0;
 }

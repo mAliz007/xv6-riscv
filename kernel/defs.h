@@ -103,6 +103,15 @@ void            yield(void);
 int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
 int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
 void            procdump(void);
+int             getprocs(void);
+int             getprocinfo(uint64, int);
+int             getevents(uint64, int);
+void            record_event(int, int, int, const char *);
+int             setpriority(int, int);
+int             setsched(int);
+int             getschedstats(uint64);
+void            update_proc_ticks(void);
+int             sched_should_yield(void);
 
 // swtch.S
 void            swtch(struct context*, struct context*);

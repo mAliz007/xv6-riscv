@@ -6,6 +6,7 @@
 #include "proc.h"
 #include "defs.h"
 #include "elf.h"
+#include "pinfo.h"
 
 static int loadseg(pde_t *, uint64, struct inode *, uint, uint);
 
@@ -128,6 +129,7 @@ kexec(char *path, char **argv)
     if (*s == '/')
       last = s + 1;
   safestrcpy(p->name, last, sizeof(p->name));
+  record_event(p->pid, EV_EXEC, 0, p->name);
 
   // Commit to the user image.
   oldpagetable = p->pagetable;

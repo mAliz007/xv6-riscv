@@ -19,5 +19,12 @@
 #define SYS_unlink 18
 #define SYS_link   19
 #define SYS_mkdir  20
-#define SYS_close  21
-#define SYS_sync   22
+#define SYS_close         21
+#define SYS_sync          22
+#define SYS_getprocs      23
+#define SYS_getprocinfo   24
+#define SYS_trace         25
+#define SYS_getevents     26
+#define SYS_setpriority   27
+#define SYS_setsched      28
+#define SYS_getschedstats 29
