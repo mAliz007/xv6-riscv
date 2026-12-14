@@ -53,7 +53,20 @@ struct {
   uint r; // Read index
   uint w; // Write index
   uint e; // Edit index
+  int raw; // Raw non-blocking mode for interactive apps (e.g. DOOM)
 } cons;
+
+void
+consolesetraw(int on)
+{
+  acquire(&cons.lock);
+  // 0 = cooked, 1 = raw + fast sync UART burst, 2 = raw + classic slow uartwrite (for doomv1 demo!)
+  cons.raw = on;
+  if (cons.raw) {
+    cons.r = cons.w = cons.e = 0;
+  }
+  release(&cons.lock);
+}
 
 //
 // user write() system calls to the console go here.
@@ -62,7 +75,7 @@ struct {
 int
 consolewrite(int user_src, uint64 src, int n)
 {
-  char buf[32]; // move batches from user space to uart.
+  char buf[256]; // larger batch for fast ANSI rendering (e.g. DOOM)
   int i = 0;
 
   while (i < n) {
@@ -71,7 +84,13 @@ consolewrite(int user_src, uint64 src, int n)
       nn = n - i;
     if (either_copyin(buf, user_src, src + i, nn) == -1)
       break;
-    uartwrite(buf, nn);
+    if (cons.raw == 1) {
+      // Fast synchronous UART burst in raw mode (avoids 1 sleep/context-switch per byte!)
+      for (int j = 0; j < nn; j++)
+        uartputc_sync(buf[j]);
+    } else {
+      uartwrite(buf, nn);
+    }
     i += nn;
   }
 
@@ -93,6 +112,18 @@ consoleread(int user_dst, uint64 dst, int n)
 
   target = n;
   acquire(&cons.lock);
+  if (cons.raw) {
+    while (n > 0 && cons.r != cons.w) {
+      c = cons.buf[cons.r++ % INPUT_BUF_SIZE];
+      cbuf = c;
+      if (either_copyout(user_dst, dst, &cbuf, 1) == -1)
+        break;
+      dst++;
+      --n;
+    }
+    release(&cons.lock);
+    return target - n;
+  }
   while (n > 0) {
     // wait until interrupt handler has put some
     // input into cons.buffer.
@@ -147,6 +178,16 @@ void
 consoleintr(int c)
 {
   acquire(&cons.lock);
+
+  if (cons.raw) {
+    if (c != 0 && cons.e - cons.r < INPUT_BUF_SIZE) {
+      cons.buf[cons.e++ % INPUT_BUF_SIZE] = c;
+      cons.w = cons.e;
+      wakeup(&cons.r);
+    }
+    release(&cons.lock);
+    return;
+  }
 
   switch (c) {
   case C('P'): // Print process list.

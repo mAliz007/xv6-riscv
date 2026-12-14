@@ -386,6 +386,9 @@ kexit(int status)
   if (p == initproc)
     panic("init exiting");
 
+  // Restore cooked console mode in case an interactive app (e.g. DOOM) exited directly
+  consolesetraw(0);
+
   // Close all open files.
   for (int fd = 0; fd < NOFILE; fd++) {
     if (p->ofile[fd]) {
