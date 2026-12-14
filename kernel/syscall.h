@@ -28,3 +28,8 @@
 #define SYS_setpriority   27
 #define SYS_setsched      28
 #define SYS_getschedstats 29
+#define SYS_lseek         30
+#define SYS_setraw        31
+#define SYS_getms         32
+#define SYS_fbpresent     33
+#define SYS_sndwrite      34

@@ -50,3 +50,8 @@ entry("getevents");
 entry("setpriority");
 entry("setsched");
 entry("getschedstats");
+entry("lseek");
+entry("setraw");
+entry("getms");
+entry("fbpresent");
+entry("sndwrite");

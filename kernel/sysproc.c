@@ -179,3 +179,40 @@ sys_getschedstats(void)
   argaddr(0, &addr);
   return getschedstats(addr);
 }
+
+// Toggle raw non-blocking console input mode (for interactive apps like DOOM).
+uint64
+sys_setraw(void)
+{
+  int on;
+  argint(0, &on);
+  consolesetraw(on);
+  return 0;
+}
+
+// High-resolution millisecond timer from RISC-V 10MHz hardware clock.
+uint64
+sys_getms(void)
+{
+  return r_time() / 10000;
+}
+
+// Present a 320x200 XRGB8888 frame to QEMU's native ramfb framebuffer.
+uint64
+sys_fbpresent(void)
+{
+  uint64 addr;
+  argaddr(0, &addr);
+  return ramfb_present(addr);
+}
+
+// Stream 22050Hz stereo S16 PCM audio to VirtIO-Sound device.
+uint64
+sys_sndwrite(void)
+{
+  uint64 addr;
+  int len;
+  argaddr(0, &addr);
+  argint(1, &len);
+  return virtio_snd_write(addr, len);
+}

@@ -22,6 +22,7 @@ void            bunpin(struct buf*);
 void            consoleinit(void);
 void            consoleintr(int);
 void            consputc(int);
+void            consolesetraw(int);
 
 // exec.c
 int             kexec(char*, char**);
@@ -190,6 +191,14 @@ void            plic_complete(int);
 void            virtio_disk_init(void);
 void            virtio_disk_rw(struct buf *, int);
 void            virtio_disk_intr(void);
+
+// ramfb.c
+void            ramfbinit(void);
+int             ramfb_present(uint64);
+
+// virtio_snd.c
+void            virtio_snd_init(void);
+int             virtio_snd_write(uint64, int);
 
 // number of elements in fixed-size array
 #define NELEM(x) (sizeof(x) / sizeof((x)[0]))

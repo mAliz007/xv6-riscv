@@ -28,7 +28,9 @@ OBJS = \
   $K/sysfile.o \
   $K/kernelvec.o \
   $K/plic.o \
-  $K/virtio_disk.o
+  $K/virtio_disk.o \
+  $K/virtio_snd.o \
+  $K/ramfb.o
 
 # riscv64-unknown-elf- or riscv64-linux-gnu-
 # perhaps in /opt/riscv/bin
@@ -121,6 +123,19 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
 
+DOOM_SRCS = $(wildcard $U/doom/*.c)
+DOOM_OBJS = $(DOOM_SRCS:.c=.o)
+DOOM_CFLAGS = -O2 -march=rv64gc -std=gnu99 -mcmodel=medany -ffreestanding \
+	-fno-common -nostdlib -fno-builtin -fno-stack-protector -fno-pie -no-pie \
+	-DDOOMGENERIC_RESX=320 -DDOOMGENERIC_RESY=200 -Dtrace=doom_trace \
+	-I$U/doom/include -I$U/doom -w
+
+$U/doom/%.o: $U/doom/%.c
+	$(CC) $(DOOM_CFLAGS) -c -o $@ $<
+
+$U/_doom: $(DOOM_OBJS) $U/usys.o $U/user.ld
+	$(LD) $(LDFLAGS) -e start -T $U/user.ld -o $@ $U/doom/xv6_libc.o $(filter-out $U/doom/xv6_libc.o,$(DOOM_OBJS)) $U/usys.o
+
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h
 	gcc -Wno-unknown-attributes -I. -o mkfs/mkfs mkfs/mkfs.c
 
@@ -157,15 +172,20 @@ UPROGS=\
 	$U/_schedctl\
 	$U/_bench\
 	$U/_test_syscalls\
+	$U/_doom\
+	$U/_doomv1\
+	$U/_doomv2\
+	$U/_doomv3\
+	$U/_doomv4\
 
-fs.img: mkfs/mkfs README $(UPROGS)
-	mkfs/mkfs fs.img README $(UPROGS)
+fs.img: mkfs/mkfs README doom1.wad $(UPROGS)
+	mkfs/mkfs fs.img README doom1.wad $(UPROGS)
 
 -include kernel/*.d user/*.d
 
 clean: 
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
-	*/*.o */*.d */*.asm */*.sym \
+	*/*.o */*.d */*.asm */*.sym $U/doom/*.o \
 	$K/kernel fs.img \
 	mkfs/mkfs .gdbinit \
         $U/usys.S \
@@ -188,6 +208,17 @@ QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 
 qemu: check-qemu-version $K/kernel fs.img
 	$(QEMU) $(QEMUOPTS)
+
+QEMUGUIOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS)
+QEMUGUIOPTS += -global virtio-mmio.force-legacy=false
+QEMUGUIOPTS += -drive file=fs.img,if=none,format=raw,id=x0
+QEMUGUIOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
+QEMUGUIOPTS += -audiodev pa,id=snd0
+QEMUGUIOPTS += -device virtio-sound-device,audiodev=snd0,bus=virtio-mmio-bus.1
+QEMUGUIOPTS += -device ramfb -display gtk -serial stdio
+
+qemu-gui: check-qemu-version $K/kernel fs.img
+	$(QEMU) $(QEMUGUIOPTS)
 
 .gdbinit: .gdbinit.tmpl-riscv
 	sed "s/:1234/:$(GDBPORT)/" < $^ > $@

@@ -110,6 +110,11 @@ extern uint64 sys_getevents(void);
 extern uint64 sys_setpriority(void);
 extern uint64 sys_setsched(void);
 extern uint64 sys_getschedstats(void);
+extern uint64 sys_lseek(void);
+extern uint64 sys_setraw(void);
+extern uint64 sys_getms(void);
+extern uint64 sys_fbpresent(void);
+extern uint64 sys_sndwrite(void);
 
 // An array mapping syscall numbers from syscall.h
 // to the function that handles the system call.
@@ -144,6 +149,11 @@ static uint64 (*syscalls[])(void) = {
   [SYS_setpriority]   = sys_setpriority,
   [SYS_setsched]      = sys_setsched,
   [SYS_getschedstats] = sys_getschedstats,
+  [SYS_lseek]         = sys_lseek,
+  [SYS_setraw]        = sys_setraw,
+  [SYS_getms]         = sys_getms,
+  [SYS_fbpresent]     = sys_fbpresent,
+  [SYS_sndwrite]      = sys_sndwrite,
   // clang-format on
 };
 
@@ -178,6 +188,11 @@ static char *syscall_names[] = {
   [SYS_setpriority]   = "setpriority",
   [SYS_setsched]      = "setsched",
   [SYS_getschedstats] = "getschedstats",
+  [SYS_lseek]         = "lseek",
+  [SYS_setraw]        = "setraw",
+  [SYS_getms]         = "getms",
+  [SYS_fbpresent]     = "fbpresent",
+  [SYS_sndwrite]      = "sndwrite",
   // clang-format on
 };
 

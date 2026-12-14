@@ -35,6 +35,11 @@ int getevents(struct pevent *, int);
 int setpriority(int, int);
 int setsched(int);
 int getschedstats(struct schedstats *);
+int lseek(int, int, int);
+int setraw(int);
+int getms(void);
+int fbpresent(void *);
+int sndwrite(void *, int);
 
 // ulib.c
 int stat(const char *, struct stat *);
