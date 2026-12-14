@@ -24,6 +24,11 @@
 // virtio mmio interface
 #define VIRTIO0     0x10001000
 #define VIRTIO0_IRQ 1
+#define VIRTIO1     0x10002000
+#define VIRTIO1_IRQ 2
+
+// QEMU fw_cfg MMIO interface (for ramfb native framebuffer)
+#define FW_CFG      0x10100000L
 
 // core-local interrupt controller (CLINT)
 #define CLINT_BASE  0x02000000L
