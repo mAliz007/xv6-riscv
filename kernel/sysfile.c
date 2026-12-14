@@ -119,6 +119,41 @@ sys_fstat(void)
   return filestat(f, st);
 }
 
+uint64
+sys_lseek(void)
+{
+  struct file *f;
+  int offset, whence;
+
+  if (argfd(0, 0, &f) < 0)
+    return -1;
+  argint(1, &offset);
+  argint(2, &whence);
+
+  if (f->type != FD_INODE)
+    return -1;
+
+  ilock(f->ip);
+  int newoff;
+  if (whence == 0) { // SEEK_SET
+    newoff = offset;
+  } else if (whence == 1) { // SEEK_CUR
+    newoff = (int)f->off + offset;
+  } else if (whence == 2) { // SEEK_END
+    newoff = (int)f->ip->size + offset;
+  } else {
+    iunlock(f->ip);
+    return -1;
+  }
+  if (newoff < 0) {
+    iunlock(f->ip);
+    return -1;
+  }
+  f->off = (uint)newoff;
+  iunlock(f->ip);
+  return (uint64)newoff;
+}
+
 // Create the path new as a link to the same inode as old.
 uint64
 sys_link(void)

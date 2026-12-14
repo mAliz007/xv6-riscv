@@ -241,16 +241,21 @@ void
 balloc(int used)
 {
   uchar buf[BSIZE];
-  int i;
+  int i, b;
 
   printf("balloc: first %d blocks have been allocated\n", used);
-  assert(used < BPB);
-  bzero(buf, BSIZE);
-  for (i = 0; i < used; i++) {
-    buf[i / 8] = buf[i / 8] | (0x1 << (i % 8));
+  assert(used < FSSIZE);
+  for (b = 0; b < nbitmap; b++) {
+    bzero(buf, BSIZE);
+    for (i = 0; i < BPB; i++) {
+      if (b * BPB + i < used) {
+        buf[i / 8] = buf[i / 8] | (0x1 << (i % 8));
+      }
+    }
+    wsect(xint(sb.bmapstart) + b, buf);
   }
-  printf("balloc: write bitmap block at sector %d\n", sb.bmapstart);
-  wsect(sb.bmapstart, buf);
+  printf("balloc: wrote %d bitmap blocks starting at sector %d\n", nbitmap,
+         xint(sb.bmapstart));
 }
 
 #define min(a, b) ((a) < (b) ? (a) : (b))
@@ -276,7 +281,7 @@ iappend(uint inum, void *xp, int n)
         din.addrs[fbn] = xint(freeblock++);
       }
       x = xint(din.addrs[fbn]);
-    } else {
+    } else if (fbn < NDIRECT + NINDIRECT) {
       if (xint(din.addrs[NDIRECT]) == 0) {
         din.addrs[NDIRECT] = xint(freeblock++);
       }
@@ -286,6 +291,25 @@ iappend(uint inum, void *xp, int n)
         wsect(xint(din.addrs[NDIRECT]), (char *)indirect);
       }
       x = xint(indirect[fbn - NDIRECT]);
+    } else {
+      uint dindirect[NINDIRECT];
+      uint dbn = fbn - NDIRECT - NINDIRECT;
+      uint idx1 = dbn / NINDIRECT;
+      uint idx2 = dbn % NINDIRECT;
+      if (xint(din.addrs[NDIRECT + 1]) == 0) {
+        din.addrs[NDIRECT + 1] = xint(freeblock++);
+      }
+      rsect(xint(din.addrs[NDIRECT + 1]), (char *)dindirect);
+      if (dindirect[idx1] == 0) {
+        dindirect[idx1] = xint(freeblock++);
+        wsect(xint(din.addrs[NDIRECT + 1]), (char *)dindirect);
+      }
+      rsect(xint(dindirect[idx1]), (char *)indirect);
+      if (indirect[idx2] == 0) {
+        indirect[idx2] = xint(freeblock++);
+        wsect(xint(dindirect[idx1]), (char *)indirect);
+      }
+      x = xint(indirect[idx2]);
     }
     n1 = min(n, (fbn + 1) * BSIZE - off);
     rsect(x, buf);
